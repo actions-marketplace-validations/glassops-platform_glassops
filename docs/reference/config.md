@@ -181,7 +181,7 @@ policy:
 - It is opt in. With the default, `gate` reads nothing from the tag for policy.
 - It runs for a deploy PERMIT on a target that is not ephemeral, when `change.policy_touched` is `true` and the target has a deployed tag. It does not run for operations PERMITs, read PERMITs or ephemeral targets.
 - It runs when the key is `true` in the current config or in the config at the tag. The change that turns it off is therefore judged once by the old policy.
-- A looser rule applies one deploy later, after a deploy that changes metadata and passes the old rule. See [Loosening a rule on purpose](permit-and-rules.md#loosening-a-rule-on-purpose).
+- A looser rule applies from the deploy after the one that brings it. The change that loosens it must pass the old rule too, and when it touches no metadata it gets a [policy PERMIT](permit-and-rules.md#policy-permit) and moves the tag by itself. See [Loosening a rule on purpose](permit-and-rules.md#loosening-a-rule-on-purpose).
 - It needs the git history, like [`policy.protected_paths`](#policyprotected_paths). When `gate` cannot read the history, it denies with the evidence failure `evidence.policy`.
 
 See [Policy at the deployed tag](permit-and-rules.md#policy-at-the-deployed-tag) for what is read at the tag and how the results are named.
@@ -395,7 +395,7 @@ Settings for [`glassops test`](cli.md#glassops-test).
 
 | Field | Meaning |
 |---|---|
-| `level` | Map of tier to test level, with a `default` key. Each tier takes a string or a list of levels, and the first is the default, as for [`salesforce.test_level`](#salesforce). `--test-level` picks another one from the list, and `--level` overrides it |
+| `level` | Map of tier to test level, with a `default` key. Each tier takes a string or a list of levels, and the first is the default, as for [`salesforce.test_level`](#salesforce). `--test-level` picks another one from the list. The older flag `--level` wins over it and is held to the same list, except on a tier with no list, where it takes any level |
 | `coverage.org_min` | Minimum org-wide coverage, 0 to 100 |
 | `coverage.class_min` | Minimum coverage for each class the test run reports, 0 to 100 |
 | `coverage.class_scope` | Which classes no test touched count at 0%: `changed` (the default) or `all`. See [Verify, coverage and YAML settings](verify-and-coverage-settings.md#testcoverageclass_scope) |
