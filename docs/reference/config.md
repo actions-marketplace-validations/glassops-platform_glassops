@@ -117,6 +117,8 @@ What `gate` evaluates. The rules are described in [PERMIT and rules](permit-and-
 | `rego` | `files`, a list of Rego policy files that `gate` runs after the built-in rules. See [Rego rules](rego-rules.md) |
 | `protected_paths` | Files, directories and globs that count as policy, see [`policy.protected_paths`](#policyprotected_paths) |
 | `prior_policy` | Also judge a policy change by the policy at the deployed tag, see [`policy.prior_policy`](#policyprior_policy). Default `false` |
+| `decisions` | The recorded decision behind a rule, such as `coverage_min: ADR-044`, see [`policy.decisions`](#policydecisions) |
+| `agents` | Which accounts and commit trailers are coding agents, and whether `gate` records them, see [`policy.agents`](#policyagents) |
 | `actors` | Accepted by the schema. No command reads it yet |
 
 ```yaml
@@ -185,6 +187,64 @@ policy:
 - It needs the git history, like [`policy.protected_paths`](#policyprotected_paths). When `gate` cannot read the history, it denies with the evidence failure `evidence.policy`.
 
 See [Policy at the deployed tag](permit-and-rules.md#policy-at-the-deployed-tag) for what is read at the tag and how the results are named.
+
+#### `policy.decisions`
+
+Names the recorded decision behind a rule, such as an architecture decision record. `gate` copies the reference onto the rule's check in the PERMIT, so a reader sees why the rule is what it is.
+
+```yaml
+policy:
+  rules:
+    coverage_min: 80
+  decisions:
+    coverage_min: ADR-044
+    window.prod: ADR-051
+    rego.protected_profile: ADR-060
+```
+
+- **A key is a check name.** It starts with `plan_not_empty`, `window`, `blackout`, `coverage_min`, `destructive_needs_label`, `separation_of_duties`, `analyzer_max_severity`, `validate_passed` or `rego`. Any other name is a config error.
+- **The most specific key wins.** `window` covers every `window.<tier>` check, and `window.prod` replaces it for that tier. `rego` covers every `rego.<rule>` in the same way.
+- **A value is one short reference**, 1 to 32 letters, digits and `.` `_` `#` `-`, starting with a letter or digit. A URL, a path or a sentence is a config error. PERMITs are often published, so a value with a long run of letters and digits, as an org Id, a hash or most tokens have, is an error too, and the error does not repeat it. That check catches a wrong paste. It is not a secret scanner.
+- **It is a label only.** It never changes an outcome. GlassOps does not look the document up, and does not check that it exists.
+
+A check that is not a policy rule, such as `guard`, has no reference. See [The decision behind a rule](permit-and-rules.md#the-decision-behind-a-rule) for where the reference shows, and for what an older GlassOps does with such a PERMIT.
+
+#### `policy.agents`
+
+Records signs of coding agents in a change. With `evidence: true`, `gate` reads the change's commits and pull requests, sets the [agent facts](rego-rules.md#the-agent-facts) and writes them into the PERMIT as `provenance`. It is evidence and not a control. It never changes an outcome, and it cannot see an agent that uses a person's account and leaves no trailer. See [Agent provenance](permit-and-rules.md#agent-provenance).
+
+```yaml
+policy:
+  agents:
+    evidence: true
+    identities: [our-agent, "our-agent[bot]"]
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `evidence` | `false` | Read the change and record what it shows |
+| `identities` | none | GitHub logins that are agents, at most 100. `doctor` also uses this list, whether or not `evidence` is on: it fails when a run that one of them started holds a signing credential or the credentials of a target that is not ephemeral, see [`glassops doctor`](cli.md#glassops-doctor) |
+| `ignore` | the list below | Bot logins that are not agents, at most 100. A login that is also in `identities` is an agent |
+| `trailers` | the list below | Regular expressions that mark a commit trailer as an agent's, at most 50. Each is matched against the whole trailer, `Key: value`, and ignores case. See [what counts as a trailer](permit-and-rules.md#agent-provenance) |
+
+Logins are compared without case. A bot's login ends in `[bot]`, except `Copilot`.
+
+**The built-in `ignore` list** is `dependabot[bot]`, `renovate[bot]`, `github-actions[bot]`, `pre-commit-ci[bot]` and `github-merge-queue[bot]`.
+
+**The built-in `trailers` list** matches the `Co-Authored-By` line that Claude, GitHub Copilot, Cursor, OpenAI Codex, Amp, Devin and OpenCode write. It matches the tool's address and not the name before it, so a person called Claude is not an agent.
+
+Setting `ignore` or `trailers` replaces its built-in list, and `[]` means none. To add a trailer of your own, list the built-in ones you want to keep as well:
+
+```yaml
+policy:
+  agents:
+    evidence: true
+    trailers:
+      - '^Co-Authored-By:.*<noreply@anthropic\.com>$'
+      - '^Assisted-by:'
+```
+
+The value of a matching trailer goes into the PERMIT, and PERMITs are often published. Write patterns that match a tool's address, not a person's.
 
 #### `policy.operations`
 

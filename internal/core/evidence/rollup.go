@@ -59,6 +59,7 @@ type Rollup struct {
 	ByTier            map[string]*DecisionCount `json:"by_tier"`
 	Signing           map[string]int            `json:"signing"`
 	Rules             []RuleCount               `json:"rules"`
+	Agents            *AgentCount               `json:"agents,omitempty"`
 	Conflicts         []Conflict                `json:"conflicts,omitempty"`
 	Skipped           []Skipped                 `json:"skipped,omitempty"`
 }
@@ -79,6 +80,9 @@ type RuleCount struct {
 	WaivedByConfig      int    `json:"waived_by_config"`
 	SatisfiedByApproval int    `json:"satisfied_by_approval"`
 	Other               int    `json:"other"`
+	// References counts, for each decision reference, the PERMITs that list this rule under it.
+	// A PERMIT with no reference for the rule adds nothing here.
+	References map[string]int `json:"references,omitempty"`
 }
 
 // Conflict is a PERMIT id found in files whose bytes differ. The first file in path order is
@@ -101,10 +105,12 @@ type rollupPermit struct {
 		Tier string `json:"tier"`
 	} `json:"target"`
 	Checks []struct {
-		Rule    string `json:"rule"`
-		Outcome string `json:"outcome"`
+		Rule     string `json:"rule"`
+		Outcome  string `json:"outcome"`
+		Decision string `json:"decision"`
 	} `json:"checks"`
-	Signature struct {
+	Provenance *rollupProvenance `json:"provenance"`
+	Signature  struct {
 		Alg string `json:"alg"`
 	} `json:"signature"`
 }
@@ -159,6 +165,7 @@ func RollUp(o RollupOptions) (*Rollup, error) {
 	byID := map[string]seen{}
 	conflicts := map[string]*Conflict{}
 	rules := map[string]*RuleCount{}
+	agents := newAgentTally()
 	for _, path := range files {
 		data, p, reason := readRollupPermit(path)
 		if reason != "" {
@@ -188,7 +195,9 @@ func RollUp(o RollupOptions) (*Rollup, error) {
 			continue
 		}
 		r.count(p, issued, rules)
+		agents.count(p)
 	}
+	r.Agents = agents.result()
 
 	for _, rc := range rules {
 		r.Rules = append(r.Rules, *rc)
@@ -237,6 +246,8 @@ func (r *Rollup) count(p *rollupPermit, issued time.Time, rules map[string]*Rule
 	r.Signing[alg]++
 
 	listed := map[string]bool{}
+	type ruleRef struct{ rule, ref string }
+	referenced := map[ruleRef]bool{}
 	for _, c := range p.Checks {
 		rc := rules[c.Rule]
 		if rc == nil {
@@ -246,6 +257,13 @@ func (r *Rollup) count(p *rollupPermit, issued time.Time, rules map[string]*Rule
 		if !listed[c.Rule] {
 			listed[c.Rule] = true
 			rc.Permits++
+		}
+		if key := (ruleRef{c.Rule, c.Decision}); c.Decision != "" && !referenced[key] {
+			referenced[key] = true
+			if rc.References == nil {
+				rc.References = map[string]int{}
+			}
+			rc.References[c.Decision]++
 		}
 		switch policy.Outcome(c.Outcome) {
 		case policy.Pass:
@@ -397,12 +415,26 @@ func (r *Rollup) WriteText(w io.Writer) error {
 	}
 
 	if len(r.Rules) > 0 {
-		p("\nRule\tPERMITs\tpass\tfail\tskipped\twaived\tapproved\tother\n")
+		refs := false
 		for _, rc := range r.Rules {
-			p("  %s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", rc.Rule, rc.Permits, rc.Pass, rc.Fail, rc.Skipped,
+			refs = refs || len(rc.References) > 0
+		}
+		p("\nRule\tPERMITs\tpass\tfail\tskipped\twaived\tapproved\tother")
+		if refs {
+			p("\treference")
+		}
+		p("\n")
+		for _, rc := range r.Rules {
+			p("  %s\t%d\t%d\t%d\t%d\t%d\t%d\t%d", rc.Rule, rc.Permits, rc.Pass, rc.Fail, rc.Skipped,
 				rc.WaivedByConfig, rc.SatisfiedByApproval, rc.Other)
+			if refs {
+				p("\t%s", referenceText(rc.References))
+			}
+			p("\n")
 		}
 	}
+
+	r.Agents.writeText(p)
 
 	if len(r.Conflicts) > 0 {
 		p("\nPERMIT ids found in files that differ, counted once from the first file:\n")
@@ -417,6 +449,23 @@ func (r *Rollup) WriteText(w io.Writer) error {
 		}
 	}
 	return tw.Flush()
+}
+
+// referenceText lists a rule's references with the PERMITs under each, such as
+// "ADR-044 (10), ADR-071 (5)", or "-" when it has none.
+func referenceText(refs map[string]int) string {
+	if len(refs) == 0 {
+		return "-"
+	}
+	names := make([]string, 0, len(refs))
+	for name := range refs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for i, name := range names {
+		names[i] = fmt.Sprintf("%s (%d)", name, refs[name])
+	}
+	return strings.Join(names, ", ")
 }
 
 func timeOr(t *time.Time, none string) string {
